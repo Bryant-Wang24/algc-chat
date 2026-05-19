@@ -1,0 +1,39 @@
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# dependencies
+/node_modules
+/.pnp
+.pnp.js
+.vscode
+# testing
+/coverage
+
+# production
+/build
+
+# misc
+.DS_Store
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.eslintcache
+
+# Node 版服务端（本项目使用 server_python，不提交 Server）
+/Server/
+/log
+yarn.lock
+.eslintcache
+pnpm-lock.yaml
+dist/
+log/
+
+**/__pycache__
+**/.env
+# 场景配置（含密钥，仅保留 example 模板入库）
+/server_python/scenes/*.json
+!/server_python/scenes/*.example.json
