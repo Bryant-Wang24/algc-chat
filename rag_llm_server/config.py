@@ -86,9 +86,6 @@ class Config:
         }
 
     def voice_chat_start_body(self) -> dict:
-        if not self.SERVER_URL:
-            raise ValueError("请在 .env 配置 SERVER_URL（ngrok 公网地址）")
-
         return {
             "AppId": self.RTC_APP_ID,
             "RoomId": self.RTC_ROOM_ID,
@@ -156,7 +153,6 @@ class Config:
             "SCENE_NAME",
             "SCENE_ICON",
             "WELCOME_MESSAGE",
-            "SERVER_URL",
         ]
         missing = [k for k in required if not _env(k)]
         if not self.RTC_TOKEN and not self.RTC_APP_SECRET:
