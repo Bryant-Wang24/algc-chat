@@ -9,7 +9,6 @@ from typing import Dict, Any
 
 from config import settings
 from services.llm_service import llm_service
-from services.token_build import AccessToken, PRIVILEGES
 from services.utils import Signer  # 确保 utils.py 已移动到 services 目录
 
 from fastapi.responses import JSONResponse
@@ -19,10 +18,31 @@ from fastapi.responses import StreamingResponse  # <--- 必须导入这个
 import json
 from services.rag_service import rag_service  # <--- 新增这行
 
-# 在你的 settings.py 或 main.py 顶部
-from dotenv import load_dotenv
+TASK_ALREADY_STARTED = "The task has been started"
 
-load_dotenv()  # 必须先执行这一行，后面的 settings 才能读到值
+
+async def call_volc_openapi(action, version, request_body, account_config):
+    host = "rtc.volcengineapi.com"
+    open_api_request_data = {
+        "method": "POST",
+        "path": "/",
+        "params": {"Action": action, "Version": version},
+        "headers": {"Host": host, "Content-Type": "application/json"},
+        "body": request_body,
+    }
+    signer = Signer(open_api_request_data, "rtc")
+    signer.add_authorization(account_config)
+    body_str = signer._body_str
+    url = f"https://{host}?Action={action}&Version={version}"
+    async with httpx.AsyncClient() as client:
+        resp = await client.post(
+            url,
+            headers=open_api_request_data["headers"],
+            content=body_str.encode("utf-8") if body_str else b"",
+            timeout=30.0,
+        )
+        return resp.json()
+
 
 app = FastAPI()
 
@@ -38,46 +58,29 @@ app.add_middleware(
 # --- 1. 获取场景 (前端展示用) ---
 @app.post("/getScenes")
 async def get_scenes(request: Request):
-    # 生成随机 ID
-    room_id = "ChatRoom01"
-    user_id = "Huoshan01"
-
-    # 签发 RTC Token
-    token_builder = AccessToken(
-        settings.RTC_APP_ID, settings.RTC_APP_KEY, room_id, user_id
-    )
-    token_builder.add_privilege(PRIVILEGES["PrivSubscribeStream"], 0)
-    token_builder.add_privilege(PRIVILEGES["PrivPublishStream"], 0)
-    token_builder.expire_time(int(time.time()) + 3600 * 24)
-    token = token_builder.serialize()
-
-    # 构造返回结构
+    token = settings.get_rtc_token()
     return {
         "ResponseMetadata": {"Action": "getScenes"},
         "Result": {
             "scenes": [
                 {
                     "scene": {
-                        # --- 补全的核心字段 ---
-                        "id": "Custom",  # 建议改为 Custom，通常前端会根据这个 ID 做特殊处理
-                        "name": "自定义助手",
-                        "botName": "AiAgent",
-                        "icon": "https://lf3-rtc-demo.volccdn.com/obj/rtc-aigc-assets/DoubaoAvatar.png",  # 补全图标
-                        # --- 功能开关 ---
-                        "isInterruptMode": True,  # 是否支持打断
-                        "isVision": False,  # 补全：是否开启视觉（摄像头）
-                        "isScreenMode": False,  # 补全：是否开启屏幕共享
-                        # --- 数字人相关 (无数字人时设为 None/null) ---
+                        "id": settings.SCENE_ID,
+                        "name": settings.SCENE_NAME,
+                        "botName": settings.RTC_BOT_USER_ID,
+                        "icon": settings.SCENE_ICON,
+                        "isInterruptMode": True,
+                        "isVision": False,
+                        "isScreenMode": False,
                         "isAvatarScene": None,
                         "avatarBgUrl": None,
                     },
                     "rtc": {
                         "AppId": settings.RTC_APP_ID,
-                        "RoomId": room_id,
-                        "UserId": user_id,
-                        "Token": "0016933e1446a6de10173e1e306SQByMU4CyGJjaUidbGkKAENoYXRSb29tMDEJAEh1b3NoYW4wMQYAAABInWxpAQBInWxpAgBInWxpAwBInWxpBABInWxpBQBInWxpIADy1t0b88zOs1wU2YBbaU7L81CoTtBiu4Viw2hzb7rR/w==",
+                        "RoomId": settings.RTC_ROOM_ID,
+                        "UserId": settings.RTC_USER_ID,
+                        "Token": token,
                     },
-                    # 这里的配置主要是为了兼容前端透传，实际生效主要看 proxy
                     "VoiceChat": {},
                 }
             ]
@@ -98,105 +101,43 @@ async def proxy(request: Request):
     action = request.query_params.get("Action")
     version = request.query_params.get("Version", "2024-12-01")
 
-    # 打印前端实际传过来的数据，方便观察
     try:
         incoming_body = await request.json()
         print(f"DEBUG: 收到前端请求 {action}, Body: {incoming_body}")
-    except:
-        pass
+    except Exception:
+        incoming_body = {}
 
-    # --- 开始硬编码数据 ---
-    # 注意：这里的 AppId, RoomId, UserId, Token 必须与你提供的 JSON 完全一致
-    target_app_id = "6933e1446a6de10173e1e306"
-    target_room_id = "ChatRoom01"
-    target_user_id = "Huoshan01"
-
-    request_body = {}
-
-    print(f"RTCCCCC  callback {settings.SERVER_URL}/api/chat_callback")
-    if action == "StartVoiceChat":
-        request_body = {
-            "AppId": target_app_id,
-            "RoomId": target_room_id,
-            "TaskId": "ChatTask01",
-            "AgentConfig": {
-                "TargetUserId": [target_user_id],
-                "WelcomeMessage": "我是懂小智，你的专属课程顾问，有什么问题尽管问我吧，我比懂王更强",
-                "UserId": "AiAgent",
-                "EnableConversationStateCallback": True, 
-            },
-            "Config": {
-                "ASRConfig": {
-                    "Provider": "volcano",
-                    "ProviderParams": {
-                        "Mode": "smallmodel",
-                        "AppId": "7077298582",
-                        "Cluster": "volcengine_streaming_common",
-                    },
-                },
-                "TTSConfig": {
-                    "Provider": "volcano",
-                    "ProviderParams": {
-                        "app": {"appid": "7077298582", "cluster": "volcano_tts"},
-                        "audio": {
-                            "voice_type": "BV001_streaming",
-                            "speed_ratio": 1,
-                            "pitch_ratio": 1,
-                            "volume_ratio": 1,
-                        },
-                    },
-                },
-                "LLMConfig": {
-                    # 先用 Custom 模式测试你的回调地址
-                    "Mode": "CustomLLM",
-                    "Url": f"{settings.SERVER_URL}/api/chat_callback",
-                    "Method": "POST",
-                    "ApiType": "https"
-                    if str(settings.SERVER_URL).startswith("https")
-                    else "http",
-                },
-                "InterruptMode": 0,
-            },
-        }
-    elif action == "StopVoiceChat":
-        request_body = {
-            "AppId": target_app_id,
-            "RoomId": target_room_id,
-            "TaskId": "ChatTask01",
-        }
-    else:
-        # 其他 Action 直接返回前端传的内容
-        request_body = incoming_body
-
-    # --- 签名与发送 ---
-    host = "rtc.volcengineapi.com"
-    open_api_request_data = {
-        "method": "POST",
-        "path": "/",
-        "params": {"Action": action, "Version": version},
-        "headers": {"Host": host, "Content-Type": "application/json"},
-        "body": request_body,
-    }
-
-    # 这里的 AK/SK 必须拥有调用 RTC OpenAPI 的权限
+    stop_body = settings.voice_chat_stop_body()
     account_config = {"accessKeyId": settings.VOLC_AK, "secretKey": settings.VOLC_SK}
 
-    signer = Signer(open_api_request_data, "rtc")
-    signer.add_authorization(account_config)
+    print(f"RTCCCCC  callback {settings.SERVER_URL}/api/chat_callback")
 
-    url = f"https://{host}?Action={action}&Version={version}"
-
-    # print(f"DEBUG: 发送请求到 {url} callback rtc")
-    async with httpx.AsyncClient() as client:
-        resp = await client.post(
-            url,
-            headers=open_api_request_data["headers"],
-            json=request_body,
-            timeout=30.0,
+    if action == "StartVoiceChat":
+        start_body = settings.voice_chat_start_body()
+        # 刷新页面后前端会再次 Start，先停掉旧任务避免重复启动
+        await call_volc_openapi("StopVoiceChat", version, stop_body, account_config)
+        result = await call_volc_openapi(
+            "StartVoiceChat", version, start_body, account_config
         )
-        result = resp.json()
+        resp_result = result.get("Result")
+        if isinstance(resp_result, str) and TASK_ALREADY_STARTED in resp_result:
+            await call_volc_openapi("StopVoiceChat", version, stop_body, account_config)
+            result = await call_volc_openapi(
+                "StartVoiceChat", version, start_body, account_config
+            )
         print(f"DEBUG: 火山引擎返回结果: {result}")
         return result
+
+    if action == "StopVoiceChat":
+        result = await call_volc_openapi(
+            "StopVoiceChat", version, stop_body, account_config
+        )
+        print(f"DEBUG: 火山引擎返回结果: {result}")
+        return result
+
+    result = await call_volc_openapi(action, version, incoming_body, account_config)
+    print(f"DEBUG: 火山引擎返回结果: {result}")
+    return result
 
 
 # --- 3. 业务回调接口 (RTC -> 这里) ---
@@ -377,6 +318,10 @@ async def debug_rag(query: str):
 if __name__ == "__main__":
     import uvicorn
 
+    missing = settings.validate_required()
+    if missing:
+        print("⚠️  缺少环境变量:", ", ".join(missing))
+        print("   参考 rag_llm_server/.env.example 补全配置")
     print(f"🚀 Server running at {settings.SERVER_URL}")
     uvicorn.run(
         "main:app",

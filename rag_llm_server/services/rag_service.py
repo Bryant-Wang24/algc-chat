@@ -1,4 +1,3 @@
-import os
 import httpx
 from config import settings
 from services.utils import Signer
@@ -12,12 +11,10 @@ class RagService:
         self.ak = settings.VOLC_AK
         self.sk = settings.VOLC_SK
         
-        # 2. 知识库特有配置
-        # 建议后续将这些变量加入 .env 和 config.py 中，这里暂时使用 os.getenv 读取
-        # 如果 .env 中未配置，将使用默认值
-        self.collection_name = os.getenv("KB_COLLECTION_NAME", "dw_ai")  # 知识库集合名称
-        self.project_name = os.getenv("KB_PROJECT_NAME", "default")      # 项目名称
-        self.account_id = os.getenv("VOLC_ACCOUNT_ID", "kb-2580e8a6357082fb")               # 火山引擎主账号ID (必填)
+        # 2. 知识库特有配置（见 .env / config.py）
+        self.collection_name = settings.KB_COLLECTION_NAME
+        self.project_name = settings.KB_PROJECT_NAME
+        self.account_id = settings.VOLC_ACCOUNT_ID
         
         # 知识库服务的固定配置
         self.host = "api-knowledgebase.mlp.cn-beijing.volces.com"

@@ -29,8 +29,13 @@ class Signer:
         ts = now.strftime("%Y%m%dT%H%M%SZ")
         self.headers['X-Date'] = ts
         
-        # 2. 计算 Body Hash
-        body_str = json.dumps(self.body) if self.body else ''
+        # 2. 计算 Body Hash（与 httpx 实际发送的 body 保持一致）
+        body_str = (
+            json.dumps(self.body, separators=(',', ':'), ensure_ascii=False)
+            if self.body
+            else ''
+        )
+        self._body_str = body_str
         body_hash = hashlib.sha256(body_str.encode('utf-8')).hexdigest()
         self.headers['X-Content-Sha256'] = body_hash
 
